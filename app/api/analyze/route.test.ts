@@ -23,6 +23,12 @@ describe("POST /api/analyze", () => {
     expect(response.status).toBe(415);
   });
 
+  it("handles null bodies and exact MIME types", async () => {
+    expect((await POST(request(null))).status).toBe(400);
+    expect((await POST(request({}, "application/jsonx"))).status).toBe(415);
+    expect((await POST(request({ message: "hi" }, "application/json; charset=utf-8"))).status).toBe(200);
+  });
+
   it("rejects malformed JSON", async () => {
     const response = await POST(request("{"));
     expect(response.status).toBe(400);

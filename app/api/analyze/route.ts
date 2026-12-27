@@ -1,18 +1,17 @@
 import { NextResponse } from "next/server";
 import { analyzeMessage } from "@/lib/analyzeMessage";
 import type { AnalyzeRequest } from "@/lib/analyzeMessage";
+import { createRequestWindow } from "@/lib/requestWindow";
 
 const MAX_MESSAGE_LENGTH = 5_000;
 const MAX_CONTEXT_LENGTH = 1_000;
 const VALID_TONES = new Set(["warm", "direct", "professional", "boundary"]);
-const WINDOW_MS = 60_000;
-const REQUESTS_PER_WINDOW = 30;
-const requestWindows = new Map<string, { count: number; resetAt: number }>();
+const retryAfterSeconds = createRequestWindow(30, 60_000);
 
 export async function POST(request: Request) {
   let body: Partial<AnalyzeRequest>;
 
-  if (!request.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+  if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
     return NextResponse.json(
       { error: "Content-Type must be application/json." },
       { status: 415 }
@@ -20,17 +19,12 @@ export async function POST(request: Request) {
   }
 
   const clientId = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
-  const now = Date.now();
-  const currentWindow = requestWindows.get(clientId);
-  if (!currentWindow || currentWindow.resetAt <= now) {
-    requestWindows.set(clientId, { count: 1, resetAt: now + WINDOW_MS });
-  } else if (currentWindow.count >= REQUESTS_PER_WINDOW) {
+  const retryAfter = retryAfterSeconds(clientId, Date.now());
+  if (retryAfter) {
     return NextResponse.json(
       { error: "Too many requests. Please try again shortly." },
-      { status: 429, headers: { "Retry-After": "60" } }
+      { status: 429, headers: { "Retry-After": String(retryAfter) } }
     );
-  } else {
-    currentWindow.count += 1;
   }
 
   try {
@@ -42,7 +36,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const message = typeof body.message === "string" ? body.message.trim() : "";
+  const message = typeof body?.message === "string" ? body.message.trim() : "";
 
   if (!message) {
     return NextResponse.json(
